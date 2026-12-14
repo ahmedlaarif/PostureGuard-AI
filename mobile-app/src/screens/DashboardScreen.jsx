@@ -37,7 +37,7 @@ function formatFrenchTime(isoStr) {
   }
 }
 
-export default function DashboardScreen({ dashboard, wsConnected }) {
+export default function DashboardScreen({ dashboard, wsConnected, isStandaloneDemo = false }) {
   const {
     caregiver_name,
     child_name,
@@ -91,11 +91,15 @@ export default function DashboardScreen({ dashboard, wsConnected }) {
           <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-2.5 py-1 shadow-sm">
             <span
               className={`h-2 w-2 rounded-full ${
-                wsConnected ? 'animate-pulse bg-[#34C759]' : 'bg-[#FF9500]'
+                isStandaloneDemo
+                  ? 'bg-[#007AFF]'
+                  : wsConnected
+                    ? 'animate-pulse bg-[#34C759]'
+                    : 'bg-[#FF9500]'
               }`}
             />
             <span className="text-[10px] font-semibold text-[#1C1C1E]">
-              {wsConnected ? 'En direct' : 'Hors ligne'}
+              {isStandaloneDemo ? 'Mode démo' : wsConnected ? 'En direct' : 'Hors ligne'}
             </span>
           </div>
           <span className="inline-flex items-center gap-1 text-[10px] text-[#8E8E93]">
