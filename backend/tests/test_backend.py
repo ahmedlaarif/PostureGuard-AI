@@ -1,24 +1,33 @@
-"""Integration tests for PostureGuard AI FastAPI backend."""
+"""Named integration and unit tests for PostureGuard AI FastAPI backend."""
 
 from __future__ import annotations
 
-import asyncio
+from datetime import datetime, timezone
 import os
-import sys
 from pathlib import Path
-from typing import Any, Dict, List
+import sys
+import tempfile
+from typing import Any, Coroutine, Dict, List, TypeVar
 
-import httpx
-
-# Use an isolated temporary database for tests
-TEST_DB = Path(__file__).resolve().parent / "test_postureguard.db"
-if TEST_DB.exists():
-    TEST_DB.unlink()
-os.environ["POSTUREGUARD_DB_PATH"] = str(TEST_DB)
+from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from main import app, ws_manager  # noqa: E402
+import main  # noqa: E402
+from models import AlertIn, TelemetryIn  # noqa: E402
+
+T = TypeVar("T")
+
+_INITIAL_DB_ON_IMPORT = main.db
+
+
+def _run_coro(coro: Coroutine[Any, Any, T]) -> T:
+    """Execute a non-blocking coroutine deterministically without requiring OS sockets."""
+    try:
+        coro.send(None)
+    except StopIteration as stop:
+        return stop.value
+    raise RuntimeError("Coroutine yielded unexpectedly during unit test.")
 
 
 class _DummyWebSocket:
@@ -31,97 +40,202 @@ class _DummyWebSocket:
         self.messages.append(data)
 
 
-async def _run_all_async() -> None:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Dashboard seeded out of the box
-        res = await client.get("/api/dashboard")
-        assert res.status_code == 200
-        body = res.json()
-        assert body["child_name"] == "Léo"
-        assert body["privacy_mode"] == "Aucune vidéo enregistrée ou stockée"
-        assert len(body["recent_alerts"]) >= 5
+def _with_isolated_db():
+    """Context manager creating a clean temporary SQLite DB and resetting live state."""
+    tmp_dir = tempfile.TemporaryDirectory()
+    db_path = Path(tmp_dir.name) / "test_postureguard.db"
+    main.init_db(db_path=db_path)
+    main.live_state.update(
+        {
+            "state": "IDLE",
+            "duration_seconds": 0.0,
+            "neck_angle": 166.4,
+            "back_angle": 172.1,
+            "shoulder_tilt": 1.8,
+            "visibility_ok": True,
+            "sensor_connected": True,
+            "good_posture_since": datetime.now(timezone.utc),
+            "simulated_high_risk": False,
+        }
+    )
+    return tmp_dir
 
-        # 2. Trends 7d / 30d / 90d & daily posture score formula
+
+def test_import_has_no_db_side_effect() -> None:
+    """Importing backend.main must not instantiate or seed a SQLite file."""
+    assert _INITIAL_DB_ON_IMPORT is None
+
+
+def test_dashboard_seed() -> None:
+    """Dashboard returns seeded child profile, silent alerts, and real elapsed duration."""
+    with _with_isolated_db():
+        dash = _run_coro(main.get_dashboard())
+        assert dash.child_name == "Léo"
+        assert dash.privacy_mode == "Aucune vidéo enregistrée ou stockée"
+        assert len(dash.recent_alerts) >= 5
+        assert dash.duration_seconds < 10.0  # Real elapsed time, never floored at 60s
+        assert all(isinstance(a.duration_seconds, int) for a in dash.recent_alerts)
+
+
+def test_trends_7d_30d_90d() -> None:
+    """Trends endpoint computes daily posture scores for 7d, 30d, and 90d windows."""
+    with _with_isolated_db():
         for period, expected_len in [("7d", 7), ("30d", 30), ("90d", 90)]:
-            res = await client.get(f"/api/trends?period={period}")
-            assert res.status_code == 200
-            tbody = res.json()
-            assert tbody["period"] == period
-            assert len(tbody["daily_points"]) == expected_len
-            assert 0 <= tbody["posture_score"] <= 100
+            trends = _run_coro(main.get_trends(period=period))
+            assert trends.period == period
+            assert len(trends.daily_points) == expected_len
+            assert 0 <= trends.posture_score <= 100
             if period == "7d":
-                assert tbody["posture_score"] == 78
-                assert tbody["score_delta"] == 5
+                assert trends.posture_score == 78
+                assert trends.score_delta == 5
 
-        # 3. Nurse-curated exercises & conditional high-risk flag
-        res = await client.get("/api/exercises")
-        assert res.status_code == 200
-        ebody = res.json()
-        assert len(ebody["exercises"]) == 5
-        names = {e["english_name"] for e in ebody["exercises"]}
-        assert {
-            "Chin Tucks",
-            "Cat-Cow Stretches",
-            "Shoulder Rolls",
-            "Wall Angels",
-            "Child's Pose",
-        }.issubset(names)
 
-        res_hr = await client.get("/api/exercises?simulate_high_risk=true")
-        assert res_hr.status_code == 200
-        assert res_hr.json()["high_risk"] is True
-        assert res_hr.json()["risk_reason"] is not None
+def test_exercises_and_high_risk_flag() -> None:
+    """Normal mode returns real computed score; demo preview requires POSTUREGUARD_DEMO=1."""
+    prev_demo = os.environ.pop("POSTUREGUARD_DEMO", None)
+    try:
+        with _with_isolated_db():
+            # Normal mode: real score (78), no fabricated high-risk preview
+            ex_normal = _run_coro(main.get_exercises())
+            assert len(ex_normal.exercises) == 5
+            names = {e.english_name for e in ex_normal.exercises}
+            assert {
+                "Chin Tucks",
+                "Cat-Cow Stretches",
+                "Shoulder Rolls",
+                "Wall Angels",
+                "Child's Pose",
+            }.issubset(names)
+            assert ex_normal.current_score == 78
+            assert ex_normal.demo_mode is False
+            assert ex_normal.demo_preview is None
 
-        # 4. Alert ingestion + WebSocket live push
+            # Demo endpoint must reject requests when POSTUREGUARD_DEMO != 1
+            try:
+                _run_coro(main.demo_exercises_preview())
+                raise AssertionError("Expected HTTPException(403) when demo mode is off")
+            except HTTPException as exc:
+                assert exc.status_code == 403
+
+            # With POSTUREGUARD_DEMO=1: preview endpoint works and /api/exercises keeps real score
+            os.environ["POSTUREGUARD_DEMO"] = "1"
+            preview = _run_coro(main.demo_exercises_preview())
+            assert preview.high_risk is True
+            assert preview.score == 44
+
+            _run_coro(main.demo_toggle_high_risk(enabled=True))
+            ex_demo = _run_coro(main.get_exercises())
+            assert ex_demo.current_score == 78  # Real score preserved
+            assert ex_demo.demo_mode is True
+            assert ex_demo.demo_preview is not None
+            assert ex_demo.demo_preview.high_risk is True
+            assert ex_demo.demo_preview.score == 44
+    finally:
+        if prev_demo is None:
+            os.environ.pop("POSTUREGUARD_DEMO", None)
+        else:
+            os.environ["POSTUREGUARD_DEMO"] = prev_demo
+
+
+def test_alert_ingestion() -> None:
+    """POST /api/alerts stores integer duration_seconds in SQLite and updates live state."""
+    with _with_isolated_db():
+        payload = AlertIn(
+            status="bad_posture",
+            duration_seconds=31,
+            neck_angle=144.2,
+            back_angle=158.0,
+            shoulder_tilt=3.2,
+            timestamp="2026-12-14T16:50:59Z",
+            message="Mauvaise posture détectée pendant plus de 30 secondes",
+        )
+        result = _run_coro(main.ingest_alert(payload))
+        assert result["ok"] is True
+        assert result["alert"]["duration_seconds"] == 31
+        assert result["alert"]["neck_angle"] == 144.2
+
+        dash = _run_coro(main.get_dashboard())
+        assert dash.state == "ALERT_SENT"
+        assert dash.angles.neck_status == "risk"
+        assert dash.angles.back_status == "risk"
+        assert dash.recent_alerts[0].duration_seconds == 31
+
+
+def test_websocket_broadcast() -> None:
+    """Alert and telemetry ingestion broadcast live payloads to connected WebSocket clients."""
+    with _with_isolated_db():
         dummy_ws = _DummyWebSocket()
-        ws_manager.active_connections.add(dummy_ws)  # type: ignore[arg-type]
+        main.ws_manager.active_connections.add(dummy_ws)  # type: ignore[arg-type]
         try:
-            payload = {
-                "status": "bad_posture",
-                "duration": "31s",
-                "neck_angle": 144.2,
-                "back_angle": 158.0,
-                "shoulder_tilt": 3.2,
-                "timestamp": "2026-12-14T16:50:59Z",
-                "message": "Mauvaise posture détectée pendant plus de 30 secondes",
-            }
-            post_res = await client.post("/api/alerts", json=payload)
-            assert post_res.status_code == 200
-            assert len(dummy_ws.messages) == 1
-            ws_msg = dummy_ws.messages[0]
-            assert ws_msg["type"] == "alert"
-            assert ws_msg["alert"]["neck_angle"] == 144.2
-            assert ws_msg["dashboard"]["state"] == "ALERT_SENT"
-
-            # 5. Live telemetry updates Dashboard & broadcasts
-            tel = {
-                "state": "IDLE",
-                "duration_seconds": 0.0,
-                "neck_angle": 171.2,
-                "back_angle": 174.0,
-                "shoulder_tilt": 1.3,
-                "visibility_ok": True,
-                "timestamp": "2026-12-14T16:51:20Z",
-            }
-            res_tel = await client.post("/api/telemetry", json=tel)
-            assert res_tel.status_code == 200
-            dash = (await client.get("/api/dashboard")).json()
-            assert dash["state"] == "IDLE"
-            assert dash["angles"]["neck_angle"] == 171.2
-            assert dash["angles"]["neck_status"] == "normal"
+            _run_coro(
+                main.ingest_alert(
+                    AlertIn(
+                        status="bad_posture",
+                        duration_seconds=33,
+                        neck_angle=143.0,
+                        back_angle=159.0,
+                        shoulder_tilt=2.5,
+                        timestamp="2026-12-14T16:50:59Z",
+                        message="Mauvaise posture détectée pendant plus de 30 secondes",
+                    )
+                )
+            )
+            _run_coro(
+                main.ingest_telemetry(
+                    TelemetryIn(
+                        state="IDLE",
+                        duration_seconds=0.0,
+                        neck_angle=170.0,
+                        back_angle=173.0,
+                        shoulder_tilt=1.4,
+                        visibility_ok=True,
+                        timestamp="2026-12-14T16:51:20Z",
+                    )
+                )
+            )
             assert len(dummy_ws.messages) == 2
+            assert dummy_ws.messages[0]["type"] == "alert"
+            assert dummy_ws.messages[0]["dashboard"]["state"] == "ALERT_SENT"
             assert dummy_ws.messages[1]["type"] == "telemetry"
+            assert dummy_ws.messages[1]["dashboard"]["state"] == "IDLE"
         finally:
-            ws_manager.active_connections.discard(dummy_ws)  # type: ignore[arg-type]
+            main.ws_manager.active_connections.discard(dummy_ws)  # type: ignore[arg-type]
 
 
-def test_backend_end_to_end() -> None:
-    asyncio.run(_run_all_async())
+def test_telemetry_ingestion() -> None:
+    """POST /api/telemetry updates live gauges and evaluates shared thresholds."""
+    with _with_isolated_db():
+        res = _run_coro(
+            main.ingest_telemetry(
+                TelemetryIn(
+                    state="IDLE",
+                    duration_seconds=0.0,
+                    neck_angle=171.2,
+                    back_angle=174.0,
+                    shoulder_tilt=1.3,
+                    visibility_ok=True,
+                    timestamp="2026-12-14T16:51:20Z",
+                )
+            )
+        )
+        assert res == {"ok": True, "state": "IDLE"}
+        dash = _run_coro(main.get_dashboard())
+        assert dash.state == "IDLE"
+        assert dash.angles.neck_angle == 171.2
+        assert dash.angles.neck_status == "normal"
+        assert dash.angles.back_status == "normal"
+        assert dash.angles.tilt_status == "normal"
 
 
 if __name__ == "__main__":
-    test_backend_end_to_end()
-    print("ALL BACKEND TESTS PASSED!")
-    if TEST_DB.exists():
-        TEST_DB.unlink()
+    for test_fn in [
+        test_import_has_no_db_side_effect,
+        test_dashboard_seed,
+        test_trends_7d_30d_90d,
+        test_exercises_and_high_risk_flag,
+        test_alert_ingestion,
+        test_websocket_broadcast,
+        test_telemetry_ingestion,
+    ]:
+        test_fn()
+        print("PASS:", test_fn.__name__)

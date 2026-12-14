@@ -130,7 +130,7 @@ def test_30_second_golden_rule_and_visibility_hold():
     assert upd.alert_triggered is True
     assert upd.alert_payload is not None
     assert upd.alert_payload["status"] == "bad_posture"
-    assert upd.alert_payload["duration"] == "31s"
+    assert upd.alert_payload["duration_seconds"] == 31
     assert upd.alert_payload["message"] == "Mauvaise posture détectée pendant plus de 30 secondes"
 
     # Good posture immediately resets to IDLE
