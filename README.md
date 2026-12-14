@@ -137,5 +137,5 @@ On first startup, the backend creates a local SQLite database (`backend/postureg
 
 - **Not a medical device**: This is a software prototype for demonstration and educational use; thresholds (`< 150°` neck, `< 165°` back, `> 5°` shoulder tilt) are fixed heuristics and have not been clinically validated.
 - **2D single-camera estimation**: Angle accuracy in webcam mode depends heavily on camera height, distance, lighting, and viewing angle (side vs. frontal positioning affects projected 2D vectors).
-- **No authentication or multi-user support**: The API has open CORS, no login/token layer, and uses a single hardcoded demo caregiver/child profile (`Marie` / `Léo`).
-- **Local storage and placeholder directory**: Data is persisted in a single local SQLite file, and the physiotherapist entries shown in the "Trouver un kinésithérapeute" modal are static placeholder examples rather than a live geolocation search.
+- **No authentication or multi-user support**: CORS (and WebSocket origin checks) are restricted to the local dev origins (`http://localhost:5173` and `http://127.0.0.1:5173`), while the API still has no authentication and must never be exposed beyond localhost; it also uses a single hardcoded demo caregiver/child profile (`Marie` / `Léo`).
+- **Local storage and no practitioner directory**: Data is persisted in a single local SQLite file, and the "Consulter un professionnel" modal lists no practitioners and explicitly states that no directory is integrated.
