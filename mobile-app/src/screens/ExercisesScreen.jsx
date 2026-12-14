@@ -78,7 +78,7 @@ export default function ExercisesScreen({ exercisesData }) {
                 className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#007AFF] px-4 py-2.5 text-[13px] font-semibold text-white shadow-sm transition hover:bg-[#0066D6] active:scale-[0.99]"
               >
                 <MapPin className="h-4 w-4" />
-                Trouver un kinésithérapeute
+                Consulter un professionnel
               </button>
             </div>
           </div>
