@@ -11,16 +11,24 @@ Endpoints:
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import os
+from pathlib import Path
+import sys
 from typing import Any, Dict, List, Literal, Optional, Set
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from database import Database, classify_pathology
-from exercises_data import EXERCISES_CATALOG
-from models import (
+_AI_EDGE_DIR = str(Path(__file__).resolve().parents[1] / "ai-edge")
+if _AI_EDGE_DIR not in sys.path:
+    sys.path.insert(0, _AI_EDGE_DIR)
+
+from config import THRESHOLDS  # noqa: E402
+from database import Database  # noqa: E402
+from exercises_data import EXERCISES_CATALOG  # noqa: E402
+from models import (  # noqa: E402
     AlertIn,
     AlertRecord,
     AlertSummary,
@@ -54,10 +62,36 @@ def _require_demo_mode() -> None:
         )
 
 
+db: Optional[Database] = None
+
+
+def init_db(db_path: Optional[str | Path] = None) -> Database:
+    """Initialize the SQLite database (called at app startup, not on module import)."""
+    global db
+    db = Database(db_path=db_path)
+    return db
+
+
+def get_db() -> Database:
+    """Return the active Database instance initialized at startup."""
+    if db is None:
+        raise RuntimeError(
+            "Database is not initialized. Start the FastAPI app lifespan or call init_db()."
+        )
+    return db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
 app = FastAPI(
     title="PostureGuard AI — Caregiver Backend",
     description="Privacy-first pediatric posture monitoring API (zero video storage).",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -67,8 +101,6 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
-
-db = Database()
 
 
 class LiveConnectionManager:
@@ -125,22 +157,23 @@ def _build_live_angles() -> LiveAngles:
         neck_angle=neck,
         back_angle=back,
         shoulder_tilt=tilt,
-        neck_status="risk" if neck < 150.0 else "normal",
-        back_status="risk" if back < 165.0 else "normal",
-        tilt_status="risk" if tilt > 5.0 else "normal",
+        neck_status="risk" if neck < THRESHOLDS.neck_min_angle else "normal",
+        back_status="risk" if back < THRESHOLDS.back_min_angle else "normal",
+        tilt_status="risk" if tilt > THRESHOLDS.shoulder_max_tilt else "normal",
     )
 
 
 def _status_copy(state: str, duration_seconds: float) -> tuple[str, str]:
+    alert_secs = int(THRESHOLDS.alert_duration_seconds)
     if state == "ALERT_SENT":
         return (
-            "Mauvaise posture confirmée — 30s dépassées",
+            f"Mauvaise posture confirmée — {alert_secs}s dépassées",
             "Alerte silencieuse enregistrée. Un rappel doux peut aider Léo à se redresser.",
         )
     if state == "COUNTING":
         return (
             "Posture à surveiller",
-            f"Relâchement observé ({int(round(duration_seconds))}s / 30s) — confirmation en cours.",
+            f"Relâchement observé ({int(round(duration_seconds))}s / {alert_secs}s) — confirmation en cours.",
         )
     return (
         "Bonne Posture",
@@ -149,14 +182,15 @@ def _status_copy(state: str, duration_seconds: float) -> tuple[str, str]:
 
 
 def build_dashboard_payload() -> DashboardResponse:
+    active_db = get_db()
     state = live_state["state"]
     duration = float(live_state["duration_seconds"])
     if state == "IDLE":
         elapsed_good = (datetime.now(timezone.utc) - live_state["good_posture_since"]).total_seconds()
-        duration = max(60.0, elapsed_good)
+        duration = max(0.0, elapsed_good)
 
     label, subtitle = _status_copy(state, duration)
-    recent_alerts = [AlertRecord(**row) for row in db.get_recent_alerts(limit=10)]
+    recent_alerts = [AlertRecord(**row) for row in active_db.get_recent_alerts(limit=10)]
 
     return DashboardResponse(
         caregiver_name="Marie",
@@ -170,23 +204,28 @@ def build_dashboard_payload() -> DashboardResponse:
         duration_seconds=round(duration, 1),
         visibility_ok=bool(live_state["visibility_ok"]),
         angles=_build_live_angles(),
-        today_score=db.get_today_score(),
+        today_score=active_db.get_today_score(),
         recent_alerts=recent_alerts,
         last_updated=live_state["last_updated"],
     )
 
 
 @app.get("/api/health")
-async def health_check() -> Dict[str, str]:
-    return {"status": "ok", "service": "postureguard-backend"}
+async def health_check() -> Dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "postureguard-backend",
+        "demo_mode": is_demo_mode(),
+    }
 
 
 @app.post("/api/alerts")
 async def ingest_alert(payload: AlertIn) -> Dict[str, Any]:
     """Ingest a 30-second confirmed alert from /ai-edge, persist it, and push via WebSocket."""
-    saved = db.insert_alert(
+    active_db = get_db()
+    saved = active_db.insert_alert(
         status=payload.status,
-        duration=payload.duration,
+        duration_seconds=payload.duration_seconds,
         neck_angle=payload.neck_angle,
         back_angle=payload.back_angle,
         shoulder_tilt=payload.shoulder_tilt,
@@ -217,6 +256,7 @@ async def ingest_alert(payload: AlertIn) -> Dict[str, Any]:
 @app.post("/api/telemetry")
 async def ingest_telemetry(payload: TelemetryIn) -> Dict[str, Any]:
     """Accept live privacy-safe angle telemetry (without video) and push real-time gauge updates."""
+    active_db = get_db()
     prev_state = live_state["state"]
     live_state["state"] = payload.state
     live_state["duration_seconds"] = round(float(payload.duration_seconds), 1)
@@ -231,12 +271,12 @@ async def ingest_telemetry(payload: TelemetryIn) -> Dict[str, Any]:
         live_state["good_posture_since"] = datetime.now(timezone.utc)
 
     is_bad = (
-        payload.neck_angle < 150.0
-        or payload.back_angle < 165.0
-        or payload.shoulder_tilt > 5.0
+        payload.neck_angle < THRESHOLDS.neck_min_angle
+        or payload.back_angle < THRESHOLDS.back_min_angle
+        or payload.shoulder_tilt > THRESHOLDS.shoulder_max_tilt
     )
     if payload.visibility_ok:
-        db.record_telemetry_sample(
+        active_db.record_telemetry_sample(
             neck_angle=payload.neck_angle,
             back_angle=payload.back_angle,
             shoulder_tilt=payload.shoulder_tilt,
@@ -271,8 +311,9 @@ async def get_trends(
     period: Literal["7d", "30d", "90d"] = Query(default="7d"),
 ) -> TrendsResponse:
     """Compute daily posture scores S_d = (1 - B_d / T_d) * 100 and aggregated summaries."""
+    active_db = get_db()
     days = {"7d": 7, "30d": 30, "90d": 90}[period]
-    window_rows = db.get_daily_stats(days * 2)
+    window_rows = active_db.get_daily_stats(days * 2)
 
     current_rows = window_rows[-days:] if len(window_rows) >= days else window_rows
     previous_rows = (
@@ -318,14 +359,13 @@ async def get_trends(
     good_percentage = int(round((good_hours_avg / total_avg) * 100))
 
     total_alerts = sum(p.alert_count for p in daily_points)
-    recent_alerts = db.get_recent_alerts(limit=30)
+    recent_alerts = active_db.get_recent_alerts(limit=30)
     avg_alert_dur = (
         int(round(sum(a["duration_seconds"] for a in recent_alerts) / len(recent_alerts)))
         if recent_alerts
-        else 33
+        else int(THRESHOLDS.alert_duration_seconds)
     )
 
-    # Identify most frequent area
     area_counts = {"neck": 0, "kyphosis": 0, "tilt": 0}
     for a in recent_alerts:
         for p_key in area_counts:
@@ -372,21 +412,28 @@ async def get_exercises() -> ExercisesResponse:
     previews are only attached in a separate ``demo_preview`` field when
     ``POSTUREGUARD_DEMO=1`` is set.
     """
-    last_7 = db.get_daily_stats(7)
+    active_db = get_db()
+    last_7 = active_db.get_daily_stats(7)
     n = max(len(last_7), 1)
     avg_score = int(round(sum(_compute_daily_score(r) for r in last_7) / n))
     avg_back = round(sum(float(r["avg_back_angle"]) for r in last_7) / n, 1)
 
-    recent_alerts = db.get_recent_alerts(limit=15)
+    recent_alerts = active_db.get_recent_alerts(limit=15)
     kyphosis_alerts = sum(1 for a in recent_alerts if "kyphosis" in (a.get("pathology") or ""))
-    chronic_kyphosis = avg_back < 165.0 or kyphosis_alerts >= 6
+    chronic_kyphosis = avg_back < THRESHOLDS.back_min_angle or kyphosis_alerts >= 6
 
     detected: List[str] = []
-    if live_state["neck_angle"] < 150.0 or any("neck" in (a.get("pathology") or "") for a in recent_alerts[:5]):
+    if live_state["neck_angle"] < THRESHOLDS.neck_min_angle or any(
+        "neck" in (a.get("pathology") or "") for a in recent_alerts[:5]
+    ):
         detected.append("neck")
-    if live_state["back_angle"] < 165.0 or any("kyphosis" in (a.get("pathology") or "") for a in recent_alerts[:5]):
+    if live_state["back_angle"] < THRESHOLDS.back_min_angle or any(
+        "kyphosis" in (a.get("pathology") or "") for a in recent_alerts[:5]
+    ):
         detected.append("kyphosis")
-    if live_state["shoulder_tilt"] > 5.0 or any("tilt" in (a.get("pathology") or "") for a in recent_alerts[:5]):
+    if live_state["shoulder_tilt"] > THRESHOLDS.shoulder_max_tilt or any(
+        "tilt" in (a.get("pathology") or "") for a in recent_alerts[:5]
+    ):
         detected.append("tilt")
 
     high_risk = avg_score < 50 or chronic_kyphosis
@@ -396,18 +443,18 @@ async def get_exercises() -> ExercisesResponse:
         if avg_score < 50 and chronic_kyphosis:
             risk_reason = (
                 f"Score postural hebdomadaire à {avg_score}/100 et signes répétés "
-                "de cyphose dorsale (< 165°). Un bilan préventif avec un kinésithérapeute "
-                "pédiatrique est conseillé."
+                f"de dos arrondi (< {int(THRESHOLDS.back_min_angle)}°). Un bilan préventif "
+                "avec un professionnel est conseillé."
             )
         elif avg_score < 50:
             risk_reason = (
                 f"Le score postural est descendu à {avg_score}/100. Un avis doux "
-                "d'un kinésithérapeute peut accompagner Léo sereinement."
+                "d'un professionnel peut accompagner Léo sereinement."
             )
         else:
             risk_reason = (
-                "Des épisodes récurrents de dos arrondi (cyphose < 165°) ont été observés. "
-                "Un accompagnement préventif avec un kinésithérapeute est recommandé."
+                f"Des épisodes récurrents de dos arrondi (< {int(THRESHOLDS.back_min_angle)}°) "
+                "ont été observés. Un accompagnement préventif est recommandé."
             )
 
     demo_enabled = is_demo_mode()
@@ -418,7 +465,8 @@ async def get_exercises() -> ExercisesResponse:
             score=44,
             risk_reason=(
                 "Aperçu démo (POSTUREGUARD_DEMO=1) : score simulé à 44/100 et signes "
-                "répétés de dos arrondi (< 165°). Un bilan préventif est conseillé."
+                f"répétés de dos arrondi (< {int(THRESHOLDS.back_min_angle)}°). "
+                "Un bilan préventif est conseillé."
             ),
         )
 
@@ -444,7 +492,6 @@ async def get_exercises() -> ExercisesResponse:
             )
         )
 
-    # Sort recommended exercises first while preserving curated order
     exercises.sort(key=lambda e: (not e.recommended))
 
     return ExercisesResponse(
@@ -468,7 +515,8 @@ async def demo_exercises_preview() -> DemoHighRiskPreview:
         score=44,
         risk_reason=(
             "Aperçu démo (POSTUREGUARD_DEMO=1) : score simulé à 44/100 et signes "
-            "répétés de dos arrondi (< 165°). Un bilan préventif est conseillé."
+            f"répétés de dos arrondi (< {int(THRESHOLDS.back_min_angle)}°). "
+            "Un bilan préventif est conseillé."
         ),
     )
 
@@ -479,7 +527,7 @@ async def demo_simulate_alert() -> Dict[str, Any]:
     _require_demo_mode()
     sample = AlertIn(
         status="bad_posture",
-        duration="31s",
+        duration_seconds=31,
         neck_angle=144.2,
         back_angle=158.0,
         shoulder_tilt=3.2,
@@ -518,7 +566,6 @@ async def websocket_live(websocket: WebSocket) -> None:
     """Real-time WebSocket stream pushing silent alerts & angle updates to Application Mère."""
     await ws_manager.connect(websocket)
     try:
-        # Send immediate initial state snapshot
         await websocket.send_json(
             {
                 "type": "snapshot",
@@ -526,7 +573,6 @@ async def websocket_live(websocket: WebSocket) -> None:
             }
         )
         while True:
-            # Keep connection alive; accept optional client pings
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_json({"type": "pong"})

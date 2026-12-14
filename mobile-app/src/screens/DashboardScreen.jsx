@@ -220,7 +220,7 @@ export default function DashboardScreen({ dashboard, wsConnected }) {
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-[#8E8E93]">
                       <span className="rounded bg-[#F2F2F7] px-1.5 py-0.5 font-semibold text-[#1C1C1E]">
-                        Durée : {alert.duration}
+                        Durée : {alert.duration_seconds}s
                       </span>
                       <span>Cou {alert.neck_angle}°</span>
                       <span>·</span>

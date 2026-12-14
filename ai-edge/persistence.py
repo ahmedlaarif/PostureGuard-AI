@@ -68,10 +68,10 @@ class PersistenceManager:
         duration_seconds: float,
     ) -> Dict[str, object]:
         """Construct the privacy-first JSON alert payload (zero media data)."""
-        rounded_seconds = max(int(round(duration_seconds)), 30)
+        rounded_seconds = max(int(round(duration_seconds)), int(THRESHOLDS.alert_duration_seconds))
         return {
             "status": "bad_posture",
-            "duration": f"{rounded_seconds}s",
+            "duration_seconds": rounded_seconds,
             "neck_angle": round(metrics.neck_angle, 1),
             "back_angle": round(metrics.back_angle, 1),
             "shoulder_tilt": round(metrics.shoulder_tilt, 1),

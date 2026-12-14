@@ -10,7 +10,7 @@ class AlertIn(BaseModel):
     """JSON alert payload emitted by /ai-edge when bad posture >= 30s."""
 
     status: str = Field(default="bad_posture")
-    duration: str = Field(default="31s")
+    duration_seconds: int = Field(default=30, ge=0)
     neck_angle: float
     back_angle: float
     shoulder_tilt: float
@@ -35,7 +35,6 @@ class TelemetryIn(BaseModel):
 class AlertRecord(BaseModel):
     id: int
     status: str
-    duration: str
     duration_seconds: int
     neck_angle: float
     back_angle: float

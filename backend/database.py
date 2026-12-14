@@ -7,9 +7,15 @@ from datetime import date, datetime, timedelta, timezone
 import os
 from pathlib import Path
 import random
-import re
 import sqlite3
+import sys
 from typing import Any, Dict, Iterator, List, Optional
+
+_AI_EDGE_DIR = str(Path(__file__).resolve().parents[1] / "ai-edge")
+if _AI_EDGE_DIR not in sys.path:
+    sys.path.insert(0, _AI_EDGE_DIR)
+
+from config import THRESHOLDS  # noqa: E402
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "postureguard.db"
 
@@ -20,20 +26,14 @@ FRENCH_MONTHS = [
 ]
 
 
-def parse_duration_seconds(duration_str: str) -> int:
-    """Extract integer seconds from strings such as '31s' or '45s'."""
-    match = re.search(r"(\d+)", duration_str or "")
-    return int(match.group(1)) if match else 30
-
-
 def classify_pathology(neck_angle: float, back_angle: float, shoulder_tilt: float) -> str:
-    """Identify the primary clinical area from angle measurements."""
+    """Identify the primary posture area from angle measurements using shared thresholds."""
     issues: List[str] = []
-    if neck_angle < 150.0:
+    if neck_angle < THRESHOLDS.neck_min_angle:
         issues.append("neck")
-    if back_angle < 165.0:
+    if back_angle < THRESHOLDS.back_min_angle:
         issues.append("kyphosis")
-    if shoulder_tilt > 5.0:
+    if shoulder_tilt > THRESHOLDS.shoulder_max_tilt:
         issues.append("tilt")
     if not issues:
         return "general"
@@ -66,7 +66,6 @@ class Database:
                 CREATE TABLE IF NOT EXISTS alerts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     status TEXT NOT NULL,
-                    duration TEXT NOT NULL,
                     duration_seconds INTEGER NOT NULL,
                     neck_angle REAL NOT NULL,
                     back_angle REAL NOT NULL,
@@ -91,10 +90,9 @@ class Database:
                 )
                 """
             )
-            conn.commit()
 
     def _seed_if_empty(self) -> None:
-        """Seed 90 days of realistic pediatric posture trends & recent silent alerts."""
+        """Seed 90 days of synthetic pediatric posture trends & recent silent alerts."""
         with self._connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM daily_stats").fetchone()
             if row["cnt"] > 0:
@@ -103,8 +101,8 @@ class Database:
             today = date.today()
             rng = random.Random(2026)
 
-            # Craft last 7 days so the 7-day average posture score lands right around 78/100
-            # with a reassuring +5% improvement over the prior 7-day block (~73/100).
+            # Craft last 7 days so the 7-day average posture score lands at 78/100
+            # with a +5 delta over the prior 7-day block (73/100).
             last_7_scores = [72, 76, 84, 65, 81, 88, 80]  # avg = 78.0
             prev_7_scores = [68, 74, 71, 76, 66, 79, 77]  # avg = 73.0 (+5 delta)
 
@@ -116,18 +114,15 @@ class Database:
                 elif offset < 14:
                     target_score = prev_7_scores[13 - offset]
                 else:
-                    # Gradual improvement trend over 90 days (62 -> 78)
                     progress = (89 - offset) / 76.0
                     base = 63 + progress * 12
                     target_score = int(max(44, min(92, round(base + rng.uniform(-11, 10)))))
 
-                # Daily monitored study/screen time: 3.2h to 5.4h
                 total_hours = round(rng.uniform(3.4, 5.2), 2)
                 total_seconds = round(total_hours * 3600.0, 1)
                 bad_ratio = max(0.05, min(0.60, (100.0 - target_score) / 100.0))
                 bad_seconds = round(total_seconds * bad_ratio, 1)
 
-                # Realistic clinical averages correlated with daily score
                 neck_avg = round(144.0 + (target_score / 100.0) * 24.0 + rng.uniform(-2.0, 2.0), 1)
                 back_avg = round(156.0 + (target_score / 100.0) * 18.0 + rng.uniform(-1.5, 1.5), 1)
                 tilt_avg = round(max(1.0, 5.8 - (target_score / 100.0) * 3.8 + rng.uniform(-0.5, 0.5)), 1)
@@ -155,12 +150,10 @@ class Database:
                 rows_to_insert,
             )
 
-            # Seed realistic recent silent alerts (French reassuring phrasing)
             now_utc = datetime.now(timezone.utc)
             seed_alerts = [
                 (
                     "bad_posture",
-                    "34s",
                     34,
                     144.2,
                     158.4,
@@ -172,7 +165,6 @@ class Database:
                 ),
                 (
                     "bad_posture",
-                    "31s",
                     31,
                     146.8,
                     167.2,
@@ -184,7 +176,6 @@ class Database:
                 ),
                 (
                     "bad_posture",
-                    "42s",
                     42,
                     152.1,
                     159.0,
@@ -196,7 +187,6 @@ class Database:
                 ),
                 (
                     "bad_posture",
-                    "32s",
                     32,
                     155.4,
                     168.5,
@@ -208,7 +198,6 @@ class Database:
                 ),
                 (
                     "bad_posture",
-                    "36s",
                     36,
                     143.5,
                     161.2,
@@ -223,40 +212,46 @@ class Database:
             conn.executemany(
                 """
                 INSERT INTO alerts (
-                    status, duration, duration_seconds, neck_angle, back_angle,
+                    status, duration_seconds, neck_angle, back_angle,
                     shoulder_tilt, pathology, severity, message, timestamp
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 seed_alerts,
             )
-            conn.commit()
 
     def insert_alert(
         self,
         status: str,
-        duration: str,
+        duration_seconds: int,
         neck_angle: float,
         back_angle: float,
         shoulder_tilt: float,
         timestamp: str,
         message: str,
     ) -> Dict[str, Any]:
-        duration_seconds = parse_duration_seconds(duration)
+        dur = max(0, int(duration_seconds))
         pathology = classify_pathology(neck_angle, back_angle, shoulder_tilt)
-        severity = "alert" if (neck_angle < 145.0 or back_angle < 160.0 or duration_seconds >= 35) else "warning"
+        severity = (
+            "alert"
+            if (
+                neck_angle < (THRESHOLDS.neck_min_angle - 5.0)
+                or back_angle < (THRESHOLDS.back_min_angle - 5.0)
+                or dur >= int(THRESHOLDS.alert_duration_seconds) + 5
+            )
+            else "warning"
+        )
 
         with self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO alerts (
-                    status, duration, duration_seconds, neck_angle, back_angle,
+                    status, duration_seconds, neck_angle, back_angle,
                     shoulder_tilt, pathology, severity, message, timestamp
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     status,
-                    duration,
-                    duration_seconds,
+                    dur,
                     round(neck_angle, 1),
                     round(back_angle, 1),
                     round(shoulder_tilt, 1),
@@ -268,7 +263,6 @@ class Database:
             )
             alert_id = int(cur.lastrowid)
 
-            # Update today's running daily_stats row
             today_str = date.today().isoformat()
             existing = conn.execute(
                 "SELECT * FROM daily_stats WHERE date = ?", (today_str,)
@@ -282,7 +276,7 @@ class Database:
                         total_seconds = total_seconds + ?
                     WHERE date = ?
                     """,
-                    (float(duration_seconds), float(duration_seconds), today_str),
+                    (float(dur), float(dur), today_str),
                 )
             else:
                 conn.execute(
@@ -294,20 +288,18 @@ class Database:
                     """,
                     (
                         today_str,
-                        max(3600.0, float(duration_seconds)),
-                        float(duration_seconds),
+                        max(3600.0, float(dur)),
+                        float(dur),
                         round(neck_angle, 1),
                         round(back_angle, 1),
                         round(shoulder_tilt, 1),
                     ),
                 )
-            conn.commit()
 
         return {
             "id": alert_id,
             "status": status,
-            "duration": duration,
-            "duration_seconds": duration_seconds,
+            "duration_seconds": dur,
             "neck_angle": round(neck_angle, 1),
             "back_angle": round(back_angle, 1),
             "shoulder_tilt": round(shoulder_tilt, 1),
@@ -372,7 +364,6 @@ class Database:
                         today_str,
                     ),
                 )
-            conn.commit()
 
     def get_recent_alerts(self, limit: int = 12) -> List[Dict[str, Any]]:
         with self._connect() as conn:
