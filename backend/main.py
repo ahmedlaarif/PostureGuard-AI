@@ -12,9 +12,10 @@ Endpoints:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from typing import Any, Dict, List, Literal, Optional, Set
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import Database, classify_pathology
@@ -25,6 +26,7 @@ from models import (
     AlertSummary,
     DailyTrendPoint,
     DashboardResponse,
+    DemoHighRiskPreview,
     ExerciseItem,
     ExercisesResponse,
     LiveAngles,
@@ -32,6 +34,25 @@ from models import (
     TelemetryIn,
     TrendsResponse,
 )
+
+ALLOWED_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+def is_demo_mode() -> bool:
+    """Return True only when POSTUREGUARD_DEMO=1 is explicitly set."""
+    return os.getenv("POSTUREGUARD_DEMO", "").strip() == "1"
+
+
+def _require_demo_mode() -> None:
+    if not is_demo_mode():
+        raise HTTPException(
+            status_code=403,
+            detail="Demo endpoints are disabled. Set POSTUREGUARD_DEMO=1 to enable demo mode.",
+        )
+
 
 app = FastAPI(
     title="PostureGuard AI — Caregiver Backend",
@@ -41,10 +62,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 db = Database()
@@ -344,10 +365,13 @@ async def get_trends(
 
 
 @app.get("/api/exercises", response_model=ExercisesResponse)
-async def get_exercises(
-    simulate_high_risk: Optional[bool] = Query(default=None),
-) -> ExercisesResponse:
-    """Return sample posture exercises mapped to detected posture areas."""
+async def get_exercises() -> ExercisesResponse:
+    """Return sample posture exercises mapped to detected posture areas.
+
+    Always returns the real computed score and risk status. Demo high-risk
+    previews are only attached in a separate ``demo_preview`` field when
+    ``POSTUREGUARD_DEMO=1`` is set.
+    """
     last_7 = db.get_daily_stats(7)
     n = max(len(last_7), 1)
     avg_score = int(round(sum(_compute_daily_score(r) for r in last_7) / n))
@@ -365,26 +389,19 @@ async def get_exercises(
     if live_state["shoulder_tilt"] > 5.0 or any("tilt" in (a.get("pathology") or "") for a in recent_alerts[:5]):
         detected.append("tilt")
 
-    force_high_risk = (
-        simulate_high_risk
-        if simulate_high_risk is not None
-        else bool(live_state["simulated_high_risk"])
-    )
-    effective_score = 44 if force_high_risk else avg_score
-    effective_kyphosis = True if force_high_risk else chronic_kyphosis
-    high_risk = effective_score < 50 or effective_kyphosis
+    high_risk = avg_score < 50 or chronic_kyphosis
 
     risk_reason: Optional[str] = None
     if high_risk:
-        if effective_score < 50 and effective_kyphosis:
+        if avg_score < 50 and chronic_kyphosis:
             risk_reason = (
-                f"Score postural hebdomadaire à {effective_score}/100 et signes répétés "
+                f"Score postural hebdomadaire à {avg_score}/100 et signes répétés "
                 "de cyphose dorsale (< 165°). Un bilan préventif avec un kinésithérapeute "
                 "pédiatrique est conseillé."
             )
-        elif effective_score < 50:
+        elif avg_score < 50:
             risk_reason = (
-                f"Le score postural est descendu à {effective_score}/100. Un avis doux "
+                f"Le score postural est descendu à {avg_score}/100. Un avis doux "
                 "d'un kinésithérapeute peut accompagner Léo sereinement."
             )
         else:
@@ -393,11 +410,23 @@ async def get_exercises(
                 "Un accompagnement préventif avec un kinésithérapeute est recommandé."
             )
 
+    demo_enabled = is_demo_mode()
+    demo_preview: Optional[DemoHighRiskPreview] = None
+    if demo_enabled and bool(live_state["simulated_high_risk"]):
+        demo_preview = DemoHighRiskPreview(
+            high_risk=True,
+            score=44,
+            risk_reason=(
+                "Aperçu démo (POSTUREGUARD_DEMO=1) : score simulé à 44/100 et signes "
+                "répétés de dos arrondi (< 165°). Un bilan préventif est conseillé."
+            ),
+        )
+
     exercises: List[ExerciseItem] = []
     for item in EXERCISES_CATALOG:
         item_pathologies = list(item["pathologies"])  # type: ignore[arg-type]
         is_recommended = bool(set(item_pathologies) & set(detected)) or (
-            effective_kyphosis and "kyphosis" in item_pathologies
+            chronic_kyphosis and "kyphosis" in item_pathologies
         )
         exercises.append(
             ExerciseItem(
@@ -421,16 +450,33 @@ async def get_exercises(
     return ExercisesResponse(
         high_risk=high_risk,
         risk_reason=risk_reason,
-        current_score=effective_score,
-        chronic_kyphosis_detected=effective_kyphosis,
+        current_score=avg_score,
+        chronic_kyphosis_detected=chronic_kyphosis,
         detected_pathologies=detected,
+        demo_mode=demo_enabled,
+        demo_preview=demo_preview,
         exercises=exercises,
+    )
+
+
+@app.get("/api/demo/exercises-preview", response_model=DemoHighRiskPreview)
+async def demo_exercises_preview() -> DemoHighRiskPreview:
+    """Return a fabricated high-risk preview payload only when POSTUREGUARD_DEMO=1."""
+    _require_demo_mode()
+    return DemoHighRiskPreview(
+        high_risk=True,
+        score=44,
+        risk_reason=(
+            "Aperçu démo (POSTUREGUARD_DEMO=1) : score simulé à 44/100 et signes "
+            "répétés de dos arrondi (< 165°). Un bilan préventif est conseillé."
+        ),
     )
 
 
 @app.post("/api/demo/simulate-alert")
 async def demo_simulate_alert() -> Dict[str, Any]:
-    """Convenience endpoint to trigger a live 30s silent alert directly from the caregiver demo UI."""
+    """Trigger a simulated 30s silent alert (requires POSTUREGUARD_DEMO=1)."""
+    _require_demo_mode()
     sample = AlertIn(
         status="bad_posture",
         duration="31s",
@@ -445,7 +491,8 @@ async def demo_simulate_alert() -> Dict[str, Any]:
 
 @app.post("/api/demo/reset-good")
 async def demo_reset_good() -> Dict[str, Any]:
-    """Convenience endpoint to restore calm upright posture state."""
+    """Restore calm upright posture state (requires POSTUREGUARD_DEMO=1)."""
+    _require_demo_mode()
     sample = TelemetryIn(
         state="IDLE",
         duration_seconds=0.0,
@@ -460,7 +507,8 @@ async def demo_reset_good() -> Dict[str, Any]:
 
 @app.post("/api/demo/toggle-high-risk")
 async def demo_toggle_high_risk(enabled: bool = Query(...)) -> Dict[str, Any]:
-    """Toggle high-risk banner preview state for demonstrations."""
+    """Toggle high-risk banner preview state (requires POSTUREGUARD_DEMO=1)."""
+    _require_demo_mode()
     live_state["simulated_high_risk"] = enabled
     return {"ok": True, "simulated_high_risk": enabled}
 

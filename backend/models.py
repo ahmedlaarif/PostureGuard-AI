@@ -124,10 +124,18 @@ class ExerciseItem(BaseModel):
     steps: List[str]
 
 
+class DemoHighRiskPreview(BaseModel):
+    high_risk: bool
+    score: int
+    risk_reason: str
+
+
 class ExercisesResponse(BaseModel):
     high_risk: bool
     risk_reason: Optional[str]
     current_score: int
     chronic_kyphosis_detected: bool
     detected_pathologies: List[str]
+    demo_mode: bool = False
+    demo_preview: Optional[DemoHighRiskPreview] = None
     exercises: List[ExerciseItem]
