@@ -2,7 +2,7 @@ import React from 'react';
 
 /**
  * Circular SVG Biometric Gauge with dynamic stroke-dashoffset arc.
- * Adheres strictly to PostureGuard AI Clinical Design Tokens.
+ * Adheres to PostureGuard AI design tokens.
  */
 export default function BiometricGauge({
   label,

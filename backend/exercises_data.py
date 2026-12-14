@@ -1,4 +1,4 @@
-"""PostureGuard AI — Nurse-Curated Pediatric Rehabilitation Exercises."""
+"""PostureGuard AI — Demonstration Pediatric Posture Exercises (not clinically validated)."""
 
 from __future__ import annotations
 

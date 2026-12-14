@@ -1,11 +1,11 @@
-"""PostureGuard AI — Edge Pipeline Configuration & Clinical Thresholds."""
+"""PostureGuard AI — Edge Pipeline Configuration & Demonstration Thresholds."""
 
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class ClinicalThresholds:
-    """Clinical pediatric posture thresholds (in degrees) and timing rules."""
+class PostureThresholds:
+    """Demonstration posture thresholds (in degrees) and timing rules (not clinically validated)."""
 
     neck_min_angle: float = 150.0        # < 150° => Bad Posture (forward head)
     back_min_angle: float = 165.0        # < 165° => Bad Posture (kyphosis / slouch)
@@ -27,4 +27,4 @@ LANDMARK_INDICES = {
 DEFAULT_BACKEND_URL = "http://localhost:8000"
 TARGET_FPS = 20
 TELEMETRY_INTERVAL_SECONDS = 1.0
-THRESHOLDS = ClinicalThresholds()
+THRESHOLDS = PostureThresholds()

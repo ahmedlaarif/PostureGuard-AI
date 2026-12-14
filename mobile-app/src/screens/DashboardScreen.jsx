@@ -159,7 +159,7 @@ export default function DashboardScreen({ dashboard, wsConnected }) {
       <section>
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-[13px] font-semibold text-[#1C1C1E]">Mesures biométriques en direct</h3>
-          <span className="text-[11px] text-[#8E8E93]">Seuils cliniques</span>
+          <span className="text-[11px] text-[#8E8E93]">Seuils de démo</span>
         </div>
         <div className="grid grid-cols-3 gap-2.5">
           <BiometricGauge

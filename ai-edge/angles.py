@@ -11,14 +11,14 @@ from typing import Dict, Tuple
 
 import numpy as np
 
-from config import THRESHOLDS, ClinicalThresholds
+from config import THRESHOLDS, PostureThresholds
 
 Point2D = Tuple[float, float]
 
 
 @dataclass(frozen=True)
 class PostureMetrics:
-    """Computed postural angles and clinical threshold evaluations."""
+    """Computed postural angles and threshold evaluations."""
 
     neck_angle: float
     back_angle: float
@@ -29,7 +29,7 @@ class PostureMetrics:
 
     @property
     def is_bad_posture(self) -> bool:
-        """True if any clinical threshold is breached."""
+        """True if any configured posture threshold is breached."""
         return self.neck_bad or self.back_bad or self.tilt_risk
 
     @property
@@ -73,7 +73,7 @@ class AngleCalculator:
 
     VERTICAL_AXIS = np.array([0.0, 1.0], dtype=np.float64)
 
-    def __init__(self, thresholds: ClinicalThresholds = THRESHOLDS) -> None:
+    def __init__(self, thresholds: PostureThresholds = THRESHOLDS) -> None:
         self.thresholds = thresholds
 
     @staticmethod
@@ -135,7 +135,7 @@ class AngleCalculator:
         return round(float(np.degrees(tilt_rad)), 1)
 
     def evaluate(self, landmarks: Dict[str, Point2D]) -> PostureMetrics:
-        """Evaluate all 3 clinical posture metrics from the 6 anatomical points."""
+        """Evaluate all 3 posture metrics from the 6 anatomical points."""
         neck_angle = self.compute_neck_angle(
             left_ear=landmarks["left_ear"],
             right_ear=landmarks["right_ear"],

@@ -5,7 +5,7 @@ Endpoints:
   - POST /api/telemetry           Accept live angle telemetry (zero video) & push to Dashboard.
   - GET  /api/dashboard           Current posture status, live angles, and Silent Alert Log.
   - GET  /api/trends?period=...   Compute daily scores S_d = (1 - B_d / T_d) * 100 & summaries.
-  - GET  /api/exercises           Nurse-curated rehabilitation exercises + high-risk flag.
+  - GET  /api/exercises           Sample posture exercises + high-risk flag.
   - WS   /ws/live                 Real-time silent updates for Application Mère.
 """
 
@@ -347,7 +347,7 @@ async def get_trends(
 async def get_exercises(
     simulate_high_risk: Optional[bool] = Query(default=None),
 ) -> ExercisesResponse:
-    """Return nurse-curated rehabilitation exercises mapped to detected pathologies."""
+    """Return sample posture exercises mapped to detected posture areas."""
     last_7 = db.get_daily_stats(7)
     n = max(len(last_7), 1)
     avg_score = int(round(sum(_compute_daily_score(r) for r in last_7) / n))

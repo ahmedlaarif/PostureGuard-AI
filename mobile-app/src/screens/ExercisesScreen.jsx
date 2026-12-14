@@ -11,7 +11,7 @@ import {
   Stethoscope,
   MapPin,
   X,
-  CheckCircle2,
+  Info,
 } from 'lucide-react';
 
 const ICON_MAP = {
@@ -36,7 +36,9 @@ export default function ExercisesScreen({ exercisesData }) {
   return (
     <div className="space-y-4 px-4 pb-6 pt-4">
       <header>
-        <p className="text-[12px] font-medium text-[#8E8E93]">Programme validé par des infirmières</p>
+        <p className="text-[12px] font-medium text-[#8E8E93]">
+          Exercices de démonstration (non validés cliniquement)
+        </p>
         <h1 className="mt-0.5 text-[21px] font-bold tracking-tight text-[#1C1C1E]">
           Exercices doux
         </h1>
@@ -169,7 +171,7 @@ export default function ExercisesScreen({ exercisesData }) {
         })}
       </section>
 
-      {/* Reassuring Physiotherapist Finder Modal */}
+      {/* Guidance Modal (No invented practitioners) */}
       {showKineModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-[358px] rounded-[20px] bg-white p-5 shadow-xl">
@@ -177,7 +179,7 @@ export default function ExercisesScreen({ exercisesData }) {
               <div className="flex items-center gap-2">
                 <Stethoscope className="h-5 w-5 text-[#007AFF]" />
                 <h3 className="text-[15px] font-bold text-[#1C1C1E]">
-                  Kinésithérapeutes pédiatriques
+                  Consulter un professionnel
                 </h3>
               </div>
               <button
@@ -190,25 +192,21 @@ export default function ExercisesScreen({ exercisesData }) {
               </button>
             </div>
             <p className="mt-2 text-[12px] leading-relaxed text-[#8E8E93]">
-              Un bilan postural préventif est simple, indolore et rassurant. Vous pouvez partager
-              le résumé des tendances PostureGuard lors du rendez-vous.
+              Un bilan postural préventif peut être demandé auprès de votre pédiatre ou médecin
+              traitant, qui pourra vous orienter vers un masseur-kinésithérapeute diplômé.
             </p>
-            <div className="mt-3 space-y-2">
-              {[
-                { name: 'Cabinet Kiné Pédiatrique Saint-Michel', dist: '1,2 km · Bilan rachis enfant' },
-                { name: 'Dr. Claire Moreau — Kinésithérapeute DE', dist: '2,4 km · Spécialiste posture' },
-              ].map((item) => (
-                <div
-                  key={item.name}
-                  className="flex items-center justify-between rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] p-3"
-                >
-                  <div>
-                    <p className="text-[12.5px] font-semibold text-[#1C1C1E]">{item.name}</p>
-                    <p className="text-[11px] text-[#8E8E93]">{item.dist}</p>
-                  </div>
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34C759]" />
+            <div className="mt-3 rounded-xl border border-[#E5E5EA] bg-[#FAFAFC] p-3">
+              <div className="flex items-start gap-2">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#007AFF]" />
+                <div className="text-[11.5px] leading-relaxed text-[#1C1C1E]">
+                  <p className="font-semibold">Prototype — Aucun annuaire intégré</p>
+                  <p className="mt-1 text-[#8E8E93]">
+                    Cette application de démonstration ne répertorie pas de praticiens réels. En
+                    France, vous pouvez consulter l&apos;annuaire officiel de l&apos;Assurance
+                    Maladie (annuairesante.ameli.fr).
+                  </p>
                 </div>
-              ))}
+              </div>
             </div>
             <button
               type="button"

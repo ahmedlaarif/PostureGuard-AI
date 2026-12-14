@@ -77,11 +77,13 @@ export default function ProfileScreen({
         </ul>
       </section>
 
-      {/* Clinical Thresholds Reference */}
+      {/* Demonstration Thresholds Reference */}
       <section className="pg-card p-4">
         <div className="mb-2.5 flex items-center gap-2">
           <Sliders className="h-4 w-4 text-[#007AFF]" />
-          <h3 className="text-[13.5px] font-semibold text-[#1C1C1E]">Seuils cliniques actifs</h3>
+          <h3 className="text-[13.5px] font-semibold text-[#1C1C1E]">
+            Seuils de démonstration (non validés cliniquement)
+          </h3>
         </div>
         <div className="divide-y divide-[#E5E5EA] text-[12px]">
           <div className="flex items-center justify-between py-2">
