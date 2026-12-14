@@ -564,6 +564,11 @@ async def demo_toggle_high_risk(enabled: bool = Query(...)) -> Dict[str, Any]:
 @app.websocket("/ws/live")
 async def websocket_live(websocket: WebSocket) -> None:
     """Real-time WebSocket stream pushing silent alerts & angle updates to Application Mère."""
+    origin = websocket.headers.get("origin")
+    if not origin or origin not in ALLOWED_CORS_ORIGINS:
+        await websocket.close(code=1008)
+        return
+
     await ws_manager.connect(websocket)
     try:
         await websocket.send_json(

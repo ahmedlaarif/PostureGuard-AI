@@ -9,7 +9,7 @@ import sys
 import tempfile
 from typing import Any, Coroutine, Dict, List, TypeVar
 
-from fastapi import HTTPException
+from fastapi import HTTPException, WebSocketDisconnect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -31,13 +31,25 @@ def _run_coro(coro: Coroutine[Any, Any, T]) -> T:
 
 
 class _DummyWebSocket:
-    """In-memory WebSocket double to verify live broadcasts deterministically."""
+    """In-memory WebSocket double to verify live broadcasts and origin checks."""
 
-    def __init__(self) -> None:
+    def __init__(self, origin: str | None = "http://localhost:5173") -> None:
+        self.headers: Dict[str, str] = {"origin": origin} if origin is not None else {}
+        self.accepted: bool = False
+        self.closed_code: int | None = None
         self.messages: List[Dict[str, Any]] = []
+
+    async def accept(self) -> None:
+        self.accepted = True
+
+    async def close(self, code: int = 1000) -> None:
+        self.closed_code = code
 
     async def send_json(self, data: Dict[str, Any]) -> None:
         self.messages.append(data)
+
+    async def receive_text(self) -> str:
+        raise WebSocketDisconnect(code=1000)
 
 
 def _with_isolated_db():
@@ -227,6 +239,30 @@ def test_telemetry_ingestion() -> None:
         assert dash.angles.tilt_status == "normal"
 
 
+def test_websocket_rejects_unauthorised_origin() -> None:
+    """WebSocket refuses connections with missing or disallowed Origin headers (code 1008)."""
+    with _with_isolated_db():
+        for bad_origin in ["https://evil.example", None]:
+            ws = _DummyWebSocket(origin=bad_origin)
+            _run_coro(main.websocket_live(ws))  # type: ignore[arg-type]
+            assert ws.accepted is False
+            assert ws.closed_code == 1008
+            assert ws.messages == []
+            assert ws not in main.ws_manager.active_connections
+
+
+def test_websocket_accepts_allowed_origin() -> None:
+    """WebSocket accepts connections from ALLOWED_CORS_ORIGINS and sends initial snapshot."""
+    with _with_isolated_db():
+        ws = _DummyWebSocket(origin="http://localhost:5173")
+        _run_coro(main.websocket_live(ws))  # type: ignore[arg-type]
+        assert ws.accepted is True
+        assert ws.closed_code is None
+        assert len(ws.messages) == 1
+        assert ws.messages[0]["type"] == "snapshot"
+        assert ws.messages[0]["dashboard"]["child_name"] == "Léo"
+
+
 if __name__ == "__main__":
     for test_fn in [
         test_import_has_no_db_side_effect,
@@ -236,6 +272,8 @@ if __name__ == "__main__":
         test_alert_ingestion,
         test_websocket_broadcast,
         test_telemetry_ingestion,
+        test_websocket_rejects_unauthorised_origin,
+        test_websocket_accepts_allowed_origin,
     ]:
         test_fn()
         print("PASS:", test_fn.__name__)
