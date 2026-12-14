@@ -30,8 +30,14 @@ export default function ExercisesScreen({ exercisesData }) {
     high_risk,
     risk_reason,
     current_score,
+    demo_preview,
     exercises,
   } = exercisesData;
+
+  const isPreviewBanner = !high_risk && Boolean(demo_preview?.high_risk);
+  const showBanner = high_risk || isPreviewBanner;
+  const bannerScore = isPreviewBanner ? demo_preview.score : current_score;
+  const bannerReason = isPreviewBanner ? demo_preview.risk_reason : risk_reason;
 
   return (
     <div className="space-y-4 px-4 pb-6 pt-4">
@@ -47,8 +53,8 @@ export default function ExercisesScreen({ exercisesData }) {
         </p>
       </header>
 
-      {/* Conditional High-Risk Banner (score < 50 or chronic kyphosis) */}
-      {high_risk && (
+      {/* Conditional High-Risk Banner (real score < 50 / chronic kyphosis, or explicit demo_preview) */}
+      {showBanner && (
         <section className="rounded-[16px] border border-[#FF3B30]/30 bg-[#FF3B30]/[0.07] p-4 shadow-sm">
           <div className="flex items-start gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FF3B30]/15 text-[#FF3B30]">
@@ -57,14 +63,14 @@ export default function ExercisesScreen({ exercisesData }) {
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-[13.5px] font-bold text-[#1C1C1E]">
-                  Accompagnement recommandé
+                  {isPreviewBanner ? 'Aperçu démo — Accompagnement' : 'Accompagnement recommandé'}
                 </h2>
                 <span className="rounded-full bg-[#FF3B30] px-2 py-0.5 text-[10px] font-semibold text-white">
-                  Score {current_score}/100
+                  Score {bannerScore}/100
                 </span>
               </div>
               <p className="mt-1 text-[12px] leading-relaxed text-[#1C1C1E]/80">
-                {risk_reason}
+                {bannerReason}
               </p>
               <button
                 type="button"

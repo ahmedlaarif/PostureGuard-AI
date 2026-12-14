@@ -1,9 +1,12 @@
 /**
  * PostureGuard AI — API & WebSocket Client for Application Mère
- * Connects seamlessly via Vite proxy (/api, /ws) or VITE_API_BASE_URL.
+ * Connects via Vite proxy (/api, /ws) or VITE_API_BASE_URL.
+ * Offline fake fallback data is only used when VITE_DEMO_MODE=true.
  */
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+
+export const IS_FRONTEND_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
 export function getWebSocketUrl() {
   if (import.meta.env.VITE_WS_URL) {
@@ -37,7 +40,6 @@ export const FALLBACK_DASHBOARD = {
     {
       id: 1,
       status: 'bad_posture',
-      duration: '34s',
       duration_seconds: 34,
       neck_angle: 144.2,
       back_angle: 158.4,
@@ -50,7 +52,6 @@ export const FALLBACK_DASHBOARD = {
     {
       id: 2,
       status: 'bad_posture',
-      duration: '31s',
       duration_seconds: 31,
       neck_angle: 146.8,
       back_angle: 167.2,
@@ -89,6 +90,36 @@ export const FALLBACK_TRENDS = {
   },
 };
 
+export const FALLBACK_EXERCISES = {
+  high_risk: false,
+  risk_reason: null,
+  current_score: 78,
+  chronic_kyphosis_detected: false,
+  detected_pathologies: ['neck'],
+  demo_mode: true,
+  demo_preview: null,
+  exercises: [
+    {
+      id: 'chin-tucks',
+      title: 'Rentré du menton',
+      english_name: 'Chin Tucks',
+      icon: 'target',
+      target_muscles: ['Fléchisseurs profonds du cou', 'Nuque'],
+      pathologies: ['neck'],
+      duration: '2 min',
+      difficulty: 'Facile',
+      recommended: true,
+      clinical_rationale:
+        "Réaligne doucement la tête au-dessus des épaules et soulage la tension cervicale (angle < 150°).",
+      steps: [
+        "S'asseoir bien droit, regard à l'horizontale.",
+        "Rentrer doucement le menton vers l'arrière sans crispation.",
+        'Maintenir 5 secondes, puis relâcher. Répéter 8 fois.',
+      ],
+    },
+  ],
+};
+
 export async function fetchDashboard() {
   const res = await fetch(`${API_BASE}/api/dashboard`);
   if (!res.ok) throw new Error('Dashboard API unavailable');
@@ -101,9 +132,8 @@ export async function fetchTrends(period = '7d') {
   return res.json();
 }
 
-export async function fetchExercises(simulateHighRisk = null) {
-  const query = simulateHighRisk === null ? '' : `?simulate_high_risk=${simulateHighRisk}`;
-  const res = await fetch(`${API_BASE}/api/exercises${query}`);
+export async function fetchExercises() {
+  const res = await fetch(`${API_BASE}/api/exercises`);
   if (!res.ok) throw new Error('Exercises API unavailable');
   return res.json();
 }

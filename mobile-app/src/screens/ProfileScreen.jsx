@@ -12,6 +12,7 @@ import {
 
 export default function ProfileScreen({
   dashboard,
+  demoModeEnabled,
   highRiskPreview,
   onSimulateAlert,
   onResetGood,
@@ -105,53 +106,65 @@ export default function ProfileScreen({
         </div>
       </section>
 
-      {/* Interactive Demo Controls for Evaluators */}
+      {/* Interactive Demo Controls (only active when backend runs with POSTUREGUARD_DEMO=1) */}
       <section className="pg-card space-y-2.5 p-4">
         <h3 className="text-[13.5px] font-semibold text-[#1C1C1E]">
           Outils de démonstration MVP
         </h3>
-        <p className="text-[11.5px] text-[#8E8E93]">
-          Testez en un clic les alertes temps réel et la bannière de recommandation kiné.
-        </p>
+        {!demoModeEnabled ? (
+          <p className="text-[11.5px] leading-relaxed text-[#8E8E93]">
+            Les contrôles de simulation sont désactivés en mode normal. Démarrez le backend avec{' '}
+            <code className="rounded bg-[#F2F2F7] px-1 py-0.5 text-[10.5px] text-[#1C1C1E]">
+              POSTUREGUARD_DEMO=1
+            </code>{' '}
+            pour activer les aperçus simulés.
+          </p>
+        ) : (
+          <>
+            <p className="text-[11.5px] text-[#8E8E93]">
+              Testez en un clic les alertes temps réel et l&apos;aperçu de bannière risque élevé.
+            </p>
 
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => runAction('alert', onSimulateAlert)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#FF3B30]/30 bg-[#FF3B30]/10 px-3 py-2 text-[11.5px] font-semibold text-[#FF3B30] transition hover:bg-[#FF3B30]/15 disabled:opacity-50"
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            Simuler alerte 30s
-          </button>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => runAction('alert', onSimulateAlert)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#FF3B30]/30 bg-[#FF3B30]/10 px-3 py-2 text-[11.5px] font-semibold text-[#FF3B30] transition hover:bg-[#FF3B30]/15 disabled:opacity-50"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Simuler alerte 30s
+              </button>
 
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => runAction('good', onResetGood)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#34C759]/30 bg-[#34C759]/12 px-3 py-2 text-[11.5px] font-semibold text-[#248A3D] transition hover:bg-[#34C759]/20 disabled:opacity-50"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            Bonne posture
-          </button>
-        </div>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => runAction('good', onResetGood)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#34C759]/30 bg-[#34C759]/12 px-3 py-2 text-[11.5px] font-semibold text-[#248A3D] transition hover:bg-[#34C759]/20 disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Bonne posture
+              </button>
+            </div>
 
-        <button
-          type="button"
-          disabled={busyAction !== null}
-          onClick={() => runAction('risk', () => onToggleHighRisk(!highRiskPreview))}
-          className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-[12px] font-semibold transition ${
-            highRiskPreview
-              ? 'border-[#FF3B30]/40 bg-[#FF3B30]/10 text-[#FF3B30]'
-              : 'border-[#E5E5EA] bg-[#F2F2F7] text-[#1C1C1E]'
-          }`}
-        >
-          <span className="inline-flex items-center gap-2">
-            <Stethoscope className="h-4 w-4" />
-            Prévisualiser bannière Risque Élevé (&lt;50)
-          </span>
-          <span>{highRiskPreview ? 'Actif' : 'Inactif'}</span>
-        </button>
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => runAction('risk', () => onToggleHighRisk(!highRiskPreview))}
+              className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-[12px] font-semibold transition ${
+                highRiskPreview
+                  ? 'border-[#FF3B30]/40 bg-[#FF3B30]/10 text-[#FF3B30]'
+                  : 'border-[#E5E5EA] bg-[#F2F2F7] text-[#1C1C1E]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Stethoscope className="h-4 w-4" />
+                Prévisualiser bannière Risque Élevé (&lt;50)
+              </span>
+              <span>{highRiskPreview ? 'Actif' : 'Inactif'}</span>
+            </button>
+          </>
+        )}
       </section>
     </div>
   );
