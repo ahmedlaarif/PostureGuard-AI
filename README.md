@@ -22,20 +22,39 @@ Caregivers can monitor live readings, review silent alerts and historical postur
 
 Open three terminals from the repository root.
 
-### 1. Backend (`http://localhost:8000`)
+### 1. Backend (`http://127.0.0.1:8000`)
 
+> **Security note:** The API has no authentication and must only be bound to localhost (`127.0.0.1`); do not expose it on a public or local network.
+
+**Windows (PowerShell):**
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Interactive OpenAPI documentation is available at `http://localhost:8000/docs`.
+**macOS / Linux (bash/zsh):**
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Interactive OpenAPI documentation is available at `http://127.0.0.1:8000/docs`.
+
+### Environment Variables
+
+- `POSTUREGUARD_DB_PATH`: Optional custom path for the SQLite database file (defaults to `backend/postureguard.db`).
+- `POSTUREGUARD_DEMO=1`: Enables demo simulation endpoints (`/api/demo/simulate-alert`, `/api/demo/reset-good`, `/api/demo/toggle-high-risk`, `/api/demo/exercises-preview`) and the **Profil** tab simulation controls. Off by default.
+- `VITE_DEMO_MODE=true` (frontend): Explicitly opts into static offline fallback data when the backend is unreachable. Off by default (normal mode displays an offline screen).
 
 ### 2. AI Edge (`--mock` simulator or webcam)
 
+**Windows (PowerShell):**
 ```powershell
 cd ai-edge
 python -m venv .venv
@@ -43,23 +62,32 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+**macOS / Linux (bash/zsh):**
+```bash
+cd ai-edge
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
 Run without a webcam (recommended for quick local testing):
 
-```powershell
-python main.py --mock --backend-url http://localhost:8000
+```bash
+python main.py --mock --backend-url http://127.0.0.1:8000
 ```
 
 *(Optional: pass `--speed 3` to run the 30-second posture cycle 3x faster.)*
 
 Or run with a local webcam (press `q` to quit; frames stay in RAM and are never written to disk):
 
-```powershell
-python main.py --backend-url http://localhost:8000
+```bash
+python main.py --backend-url http://127.0.0.1:8000
 ```
 
 ### 3. Mobile App (`http://localhost:5173`)
 
-```powershell
+**Windows / macOS / Linux:**
+```bash
 cd mobile-app
 npm install
 npm run dev
@@ -67,10 +95,9 @@ npm run dev
 
 Open `http://localhost:5173`. Vite proxies `/api` and `/ws` directly to `http://localhost:8000`.
 
-> On macOS/Linux, activate virtual environments with `source .venv/bin/activate`.
-
 ### Running Tests & Build Verification
 
+**Windows (PowerShell):**
 ```powershell
 # AI Edge unit tests
 cd ai-edge
@@ -85,14 +112,26 @@ cd ..\mobile-app
 npm run build
 ```
 
+**macOS / Linux (bash/zsh):**
+```bash
+# AI Edge unit tests
+pytest -v ai-edge/tests
+
+# Backend integration tests
+pytest -v backend/tests
+
+# Mobile App production build
+cd mobile-app && npm run build
+```
+
 ## Demo Data
 
-On first startup, the backend creates a local SQLite database (`backend/postureguard.db`, gitignored) and seeds it with synthetic data so every screen renders immediately:
+On first startup, the backend creates a local SQLite database (`backend/postureguard.db` by default, or `POSTUREGUARD_DB_PATH`, gitignored) and seeds it with synthetic data so every screen renders immediately:
 
 - **Trends (`GET /api/trends?period=7d|30d|90d`)**: 90 days of synthetic daily posture totals (`S_d = (1 - B_d / T_d) * 100`), calibrated so the initial 7-day window averages `78/100` (`+5%` vs. the preceding 7 days).
 - **Silent Alert Log (`GET /api/dashboard`)**: 5 sample silent alerts with realistic neck, back, and shoulder tilt readings.
 - **Exercises (`GET /api/exercises`)**: 5 static pediatric exercises (`Chin Tucks`, `Cat-Cow Stretches`, `Shoulder Rolls`, `Wall Angels`, `Child's Pose`) ranked against recently detected posture issues.
-- **Interactive Controls**: Both `ai-edge/main.py --mock` and the **Profil** tab's demo buttons can trigger a live 30-second alert, reset to upright posture, or toggle the high-risk recommendation banner (`score < 50`).
+- **Interactive Controls**: `ai-edge/main.py --mock` drives live posture transitions; setting `POSTUREGUARD_DEMO=1` additionally unlocks the **Profil** tab buttons to trigger a simulated 30-second alert, reset to upright posture, or preview the high-risk banner.
 
 ## Limits
 
