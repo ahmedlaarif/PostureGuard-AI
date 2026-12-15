@@ -49,8 +49,9 @@ Interactive OpenAPI documentation is available at `http://127.0.0.1:8000/docs`.
 ### Environment Variables
 
 - `POSTUREGUARD_DB_PATH`: Optional custom path for the SQLite database file (defaults to `backend/postureguard.db`).
+- `POSTUREGUARD_ALLOWED_ORIGINS`: Comma-separated list of allowed CORS and WebSocket origins (defaults to `http://localhost:5173,http://127.0.0.1:5173`). Add `http://localhost:4173` if running `npm run preview` so the WebSocket is not rejected. Wildcards (`*`) are ignored.
 - `POSTUREGUARD_DEMO=1`: Enables demo simulation endpoints (`/api/demo/simulate-alert`, `/api/demo/reset-good`, `/api/demo/toggle-high-risk`, `/api/demo/exercises-preview`) and the **Profil** tab simulation controls. Off by default.
-- `VITE_DEMO_MODE=true` (frontend): Explicitly opts into static offline fallback data when the backend is unreachable. Off by default (normal mode displays an offline screen).
+- `VITE_DEMO_MODE=true` (frontend): Builds a standalone demo app using bundled synthetic data with zero network calls and a `"Mode démo — données fictives"` badge. Off by default (normal mode displays an offline screen when the backend is unreachable).
 
 ### 2. AI Edge (`--mock` simulator or webcam)
 
@@ -133,9 +134,48 @@ On first startup, the backend creates a local SQLite database (`backend/postureg
 - **Exercises (`GET /api/exercises`)**: 5 static pediatric exercises (`Chin Tucks`, `Cat-Cow Stretches`, `Shoulder Rolls`, `Wall Angels`, `Child's Pose`) ranked against recently detected posture issues.
 - **Interactive Controls**: `ai-edge/main.py --mock` drives live posture transitions; setting `POSTUREGUARD_DEMO=1` additionally unlocks the **Profil** tab buttons to trigger a simulated 30-second alert, reset to upright posture, or preview the high-risk banner.
 
+## Tester sur Android
+
+> **Important :** Ce build Android fonctionne exclusivement sur des données fictives embarquées (aucun appel réseau) ; connecter un vrai backend depuis le téléphone nécessite d'abord d'ajouter une authentification car l'API n'en possède aucune.
+
+**Prérequis :** JDK 17 et Android SDK (avec `ANDROID_HOME` configuré).
+
+**Windows (PowerShell) :**
+```powershell
+cd mobile-app
+npm install
+$env:VITE_DEMO_MODE="true"
+npm run build
+npx cap sync android
+cd android
+$env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
+.\gradlew.bat assembleDebug
+```
+
+**macOS / Linux (bash/zsh) :**
+```bash
+cd mobile-app
+npm install
+VITE_DEMO_MODE=true npm run build
+npx cap sync android
+cd android
+./gradlew assembleDebug
+```
+
+L'APK généré se trouve dans :
+`mobile-app/android/app/build/outputs/apk/debug/app-debug.apk`
+
+**Installation sur téléphone Android :**
+- Via USB avec débogage USB activé :
+  ```bash
+  adb install -r mobile-app/android/app/build/outputs/apk/debug/app-debug.apk
+  ```
+- Ou en transférant `app-debug.apk` sur le téléphone puis en l'ouvrant (autoriser l'installation depuis des sources inconnues si demandé).
+
 ## Limits
 
 - **Not a medical device**: This is a software prototype for demonstration and educational use; thresholds (`< 150°` neck, `< 165°` back, `> 5°` shoulder tilt) are fixed heuristics and have not been clinically validated.
 - **2D single-camera estimation**: Angle accuracy in webcam mode depends heavily on camera height, distance, lighting, and viewing angle (side vs. frontal positioning affects projected 2D vectors).
 - **No authentication or multi-user support**: CORS (and WebSocket origin checks) are restricted to the local dev origins (`http://localhost:5173` and `http://127.0.0.1:5173`), while the API still has no authentication and must never be exposed beyond localhost; it also uses a single hardcoded demo caregiver/child profile (`Marie` / `Léo`).
 - **Local storage and no practitioner directory**: Data is persisted in a single local SQLite file, and the "Consulter un professionnel" modal lists no practitioners and explicitly states that no directory is integrated.
+- **Single-sensor concurrency model**: SQLite calls run synchronously inside async FastAPI handlers and `live_state` is an in-memory dictionary without a lock, which is acceptable at roughly one message per second for a single local sensor, but not beyond.
