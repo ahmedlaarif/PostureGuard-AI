@@ -43,10 +43,30 @@ from models import (  # noqa: E402
     TrendsResponse,
 )
 
-ALLOWED_CORS_ORIGINS = [
+DEFAULT_ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
 ]
+
+
+def get_allowed_origins() -> List[str]:
+    """Read allowed CORS/WebSocket origins from POSTUREGUARD_ALLOWED_ORIGINS.
+
+    Defaults to the local Vite dev origins (http://localhost:5173 and
+    http://127.0.0.1:5173). Wildcards ('*') are ignored to prevent opening CORS.
+    """
+    raw = os.getenv("POSTUREGUARD_ALLOWED_ORIGINS", "").strip()
+    if not raw:
+        return list(DEFAULT_ALLOWED_ORIGINS)
+    parsed = [
+        origin.strip().rstrip("/")
+        for origin in raw.split(",")
+        if origin.strip() and origin.strip() != "*"
+    ]
+    return parsed or list(DEFAULT_ALLOWED_ORIGINS)
+
+
+ALLOWED_CORS_ORIGINS = get_allowed_origins()
 
 
 def is_demo_mode() -> bool:
@@ -565,7 +585,7 @@ async def demo_toggle_high_risk(enabled: bool = Query(...)) -> Dict[str, Any]:
 async def websocket_live(websocket: WebSocket) -> None:
     """Real-time WebSocket stream pushing silent alerts & angle updates to Application Mère."""
     origin = websocket.headers.get("origin")
-    if not origin or origin not in ALLOWED_CORS_ORIGINS:
+    if not origin or origin.rstrip("/") not in get_allowed_origins():
         await websocket.close(code=1008)
         return
 

@@ -263,6 +263,43 @@ def test_websocket_accepts_allowed_origin() -> None:
         assert ws.messages[0]["dashboard"]["child_name"] == "Léo"
 
 
+def test_allowed_origins_env_override() -> None:
+    """POSTUREGUARD_ALLOWED_ORIGINS configures allowed origins without weakening defaults."""
+    prev = os.environ.pop("POSTUREGUARD_ALLOWED_ORIGINS", None)
+    try:
+        assert main.get_allowed_origins() == [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ]
+        # Wildcards are ignored and fall back to safe defaults
+        os.environ["POSTUREGUARD_ALLOWED_ORIGINS"] = "*"
+        assert main.get_allowed_origins() == main.DEFAULT_ALLOWED_ORIGINS
+
+        # Vite preview origin can be explicitly added via env var
+        os.environ["POSTUREGUARD_ALLOWED_ORIGINS"] = (
+            "http://localhost:5173, http://localhost:4173/"
+        )
+        assert main.get_allowed_origins() == [
+            "http://localhost:5173",
+            "http://localhost:4173",
+        ]
+        with _with_isolated_db():
+            ws_ok = _DummyWebSocket(origin="http://localhost:4173")
+            _run_coro(main.websocket_live(ws_ok))  # type: ignore[arg-type]
+            assert ws_ok.accepted is True
+            assert ws_ok.closed_code is None
+
+            ws_bad = _DummyWebSocket(origin="https://evil.example")
+            _run_coro(main.websocket_live(ws_bad))  # type: ignore[arg-type]
+            assert ws_bad.accepted is False
+            assert ws_bad.closed_code == 1008
+    finally:
+        if prev is None:
+            os.environ.pop("POSTUREGUARD_ALLOWED_ORIGINS", None)
+        else:
+            os.environ["POSTUREGUARD_ALLOWED_ORIGINS"] = prev
+
+
 if __name__ == "__main__":
     for test_fn in [
         test_import_has_no_db_side_effect,
@@ -274,6 +311,7 @@ if __name__ == "__main__":
         test_telemetry_ingestion,
         test_websocket_rejects_unauthorised_origin,
         test_websocket_accepts_allowed_origin,
+        test_allowed_origins_env_override,
     ]:
         test_fn()
         print("PASS:", test_fn.__name__)
