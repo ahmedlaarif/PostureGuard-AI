@@ -1,0 +1,15 @@
+# Pinned lockfile for PostureGuard AI edge pipeline
+certifi==2026.11.20
+charset-normalizer==3.4.7
+colorama==0.4.6; sys_platform == "win32"
+idna==3.11
+iniconfig==2.3.1
+mediapipe==0.10.14
+numpy==2.4.3
+opencv-python==4.10.0.84
+packaging==26.0
+pluggy==1.7.0
+Pygments==2.20.0
+pytest==9.2.0
+requests==2.33.1
+urllib3==2.6.3
