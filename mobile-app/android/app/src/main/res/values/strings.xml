@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PostureGuard</string>
+    <string name="title_activity_main">PostureGuard</string>
+    <string name="package_name">ma.ahmedlaarif.postureguard</string>
+    <string name="custom_url_scheme">ma.ahmedlaarif.postureguard</string>
+</resources>
